@@ -31,6 +31,7 @@ let homeDir = null;
    OC_BLOCKED fails closed: when true, no oc/shell call may run, so an
    unresolved cluster can never fall back to the default kubeconfig. */
 let CLUSTER_NAME = null;
+let CLUSTER_ID = null;
 let CLUSTER_ERROR = null;
 let OC_BLOCKED = false;
 let configClusters = [];
@@ -310,8 +311,15 @@ function runRoot(args) {
     return cockpit.spawn(args, { err: "message", environ: OC_ENV, superuser: "try" }).then(function (o) { return o.trim(); });
 }
 
+/* Every write action confirms through here, so every dialog names the cluster.
+   Name comes from config.json (?cluster=); single-cluster mode uses the ID. */
+function clusterLabelForConfirm() {
+    if (CLUSTER_NAME) return "Cluster: " + CLUSTER_NAME + (CLUSTER_ID ? " (" + CLUSTER_ID + ")" : "");
+    return "Cluster ID: " + (CLUSTER_ID || "unknown");
+}
+
 function confirmAction(msg) {
-    return window.confirm(msg);
+    return window.confirm("[" + clusterLabelForConfirm() + "]\n\n" + msg);
 }
 
 function ageFromTimestamp(ts) {
@@ -376,6 +384,7 @@ function loadClusterAndNodes() {
     ]).then(function (results) {
         const cv = results[0], nodeList = results[1], topRaw = results[2];
 
+        CLUSTER_ID = cv.spec.clusterID || null;
         document.getElementById("cluster-name").textContent =
             clusterPrefix() + "Cluster ID: " + (cv.spec.clusterID || "unknown");
 
@@ -672,6 +681,7 @@ function renderCsrs(items, pending) {
     tbody.querySelectorAll("button[data-csr]").forEach(function (btn) {
         btn.addEventListener("click", function () {
             const name = btn.getAttribute("data-csr");
+            if (!confirmAction("Approve CSR " + name + "?")) return;
             btn.disabled = true;
             runOc(["adm", "certificate", "approve", name], false).then(function () {
                 loadCsrs();
