@@ -35,6 +35,15 @@ let CLUSTER_ID = null;
 let CLUSTER_ERROR = null;
 let OC_BLOCKED = false;
 let OC_READY = false;   /* false until OC_ENV is resolved; nothing spawns before that */
+
+/* ---- shell (tabs) mode ----
+   Inside shell.html (&shell=1) the page starts PAUSED and only runs while the
+   shell says it is the visible tab. HOST_PANELS=false skips host-level checks
+   (Tailscale/iptables) so they run in one tab, not every tab. */
+const PAGE_PARAMS = new URLSearchParams(window.location.search);
+const IN_SHELL = PAGE_PARAMS.get("shell") === "1" && window.parent !== window;
+const HOST_PANELS = PAGE_PARAMS.get("host") !== "0";
+let PAUSED = IN_SHELL;
 let configClusters = [];
 
 /* ---- panel visibility state ---- */
@@ -241,7 +250,7 @@ function tryCandidates(paths) {
 /* ---- cluster selection (?cluster=<name>) ---- */
 
 function requestedCluster() {
-    var v = new URLSearchParams(window.location.search).get("cluster");
+    var v = PAGE_PARAMS.get("cluster");
     return v && v.trim() ? v.trim() : null;
 }
 
@@ -895,7 +904,7 @@ function renderHealth() {
 function refresh() {
     /* blocked cluster: keep the error visible, never start a refresh cycle */
     if (OC_BLOCKED) { failCluster(CLUSTER_ERROR); return; }
-    if (!OC_READY) return;
+    if (!OC_READY || PAUSED) return;
     document.getElementById("error-box").style.display = "none";
     document.getElementById("status-msg").textContent = "Refreshing...";
 
@@ -914,7 +923,7 @@ function refresh() {
         loadCsrs(),
         loadStorage(),
         loadLightspeed(),
-        loadTailscale(),
+        HOST_PANELS ? loadTailscale() : Promise.resolve(markPanelUnavailable("tailscale")),
         loadConsoleLink()
     ]).then(function () {
         renderHealth();
@@ -947,19 +956,43 @@ document.addEventListener("DOMContentLoaded", function () {
         OC_ENV = env;
         if (OC_BLOCKED) return;
         OC_READY = true;
-        refresh();
-        refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
+        if (IN_SHELL) {
+            /* ask the shell whether this tab may run; it answers resume or pause */
+            window.parent.postMessage({ type: "oco-ready" }, window.location.origin);
+            return;
+        }
+        startRefreshing();
     });
 });
 
-document.addEventListener("visibilitychange", function () {
-    if (OC_BLOCKED || !OC_READY) return;
-    if (document.hidden) {
-        if (refreshTimer) { window.clearInterval(refreshTimer); refreshTimer = null; }
-    } else if (!refreshTimer) {
-        refresh();
-        refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
+function startRefreshing() {
+    if (OC_BLOCKED || !OC_READY || PAUSED || refreshTimer) return;
+    refresh();
+    refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
+}
+
+function stopRefreshing() {
+    if (refreshTimer) { window.clearInterval(refreshTimer); refreshTimer = null; }
+}
+
+/* pause/resume from shell.js; only trust our own parent on our own origin */
+window.addEventListener("message", function (e) {
+    if (!IN_SHELL || e.source !== window.parent || e.origin !== window.location.origin) return;
+    if (!e.data) return;
+    if (e.data.type === "oco-pause") {
+        PAUSED = true;
+        stopRefreshing();
+    } else if (e.data.type === "oco-resume") {
+        PAUSED = false;
+        startRefreshing();
     }
+});
+
+document.addEventListener("visibilitychange", function () {
+    /* a hidden tab stays paused even when the browser tab regains focus */
+    if (OC_BLOCKED || !OC_READY || PAUSED) return;
+    if (document.hidden) stopRefreshing();
+    else startRefreshing();
 });
 
 window.addEventListener("beforeunload", function () {
