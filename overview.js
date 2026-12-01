@@ -217,9 +217,9 @@ function segBar(title, parts, unknownText) {
         '<span class="ov-seg-total">' + (unknownText ? "?" : total) + "</span></div>";
     if (unknownText) return html + '<div class="hint">' + esc(unknownText) + "</div></div>";
     html += '<div class="ov-seg-bar" role="img" aria-label="' + esc(title + ": " + parts.map(function (p) { return p.n + " " + p.label; }).join(", ")) + '">';
-    if (total === 0) html += '<span class="ov-seg-part empty" style="flex:1" title="none"></span>';
+    if (total === 0) html += '<span class="ov-seg-part empty" data-flex="1" title="none"></span>';
     parts.forEach(function (p) {
-        if (p.n > 0) html += '<span class="ov-seg-part ' + p.cls + '" style="flex:' + p.n + '" title="' + esc(p.n + " " + p.label + (p.names && p.names.length ? ": " + p.names.join(", ") : "")) + '"></span>';
+        if (p.n > 0) html += '<span class="ov-seg-part ' + p.cls + '" data-flex="' + p.n + '" title="' + esc(p.n + " " + p.label + (p.names && p.names.length ? ": " + p.names.join(", ") : "")) + '"></span>';
     });
     html += '</div><div class="ov-seg-legend">' + parts.map(function (p) {
         return '<span class="' + (p.n ? "" : "zero") + '"><i class="sw ' + p.cls + '"></i>' + p.n + " " + esc(p.label) + "</span>";
@@ -235,7 +235,7 @@ function meter(title, pct, detail) {
     var cls = pct >= 85 ? "bad" : pct >= 60 ? "warn" : "ok";
     return '<div class="ov-meter"><div class="ov-seg-head"><span class="label">' + esc(title) + "</span>" +
         '<span class="ov-seg-total">' + pct + "%</span></div>" +
-        '<div class="bar-track" title="' + esc(title + " " + pct + "% · " + (detail || "")) + '"><div class="bar-fill ' + cls + '" style="width:' + Math.min(pct, 100) + '%"></div></div>' +
+        '<div class="bar-track" title="' + esc(title + " " + pct + "% · " + (detail || "")) + '"><div class="bar-fill ' + cls + '" data-pct="' + Math.min(pct, 100) + '"></div></div>' +
         '<div class="hint">' + esc(detail || "") + "</div></div>";
 }
 
@@ -349,6 +349,19 @@ function renderCard(r) {
     html += '<div class="hint ov-meta">checked ' + r.checked.toLocaleTimeString() + " · click to open " + esc(r.name) + "</div>";
     card.className = "ov-card " + h.state;
     card.innerHTML = html;
+    applySizes(card);
+}
+
+/* Cockpit's Content-Security-Policy blocks inline style="" attributes in HTML,
+   so sizes travel as data-* and are set through the DOM (allowed by CSP). */
+function applySizes(root) {
+    root.querySelectorAll("[data-flex]").forEach(function (el) {
+        el.style.flexGrow = el.getAttribute("data-flex");
+        el.style.flexBasis = "0";
+    });
+    root.querySelectorAll("[data-pct]").forEach(function (el) {
+        el.style.width = el.getAttribute("data-pct") + "%";
+    });
 }
 
 function info(k, v) {
