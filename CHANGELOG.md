@@ -24,7 +24,10 @@ exactly as before.
 - "All clusters" overview tab (first tab, read-only): per-cluster health hero,
   version/update state, node chips (Ready / NotReady / Cordoned), degraded
   operators, critical/warning alerts, pending CSRs. Click a card to open that
-  cluster's tab. Export CSV, or Print / PDF via the browser. Refreshes every
+  cluster's tab. Rows (full width, default) or Grid layout. Segmented bars for
+  nodes, operators, alerts and PVCs; CPU and memory meters (used/allocatable);
+  channel, available updates, API URL, top alerts. Export CSV, or Print / PDF
+  via the browser. Refreshes every
   `overviewSeconds` (15-3600, default 60) only while open; `overview: false`
   hides the tab.
 - `refreshSeconds` setting (5-600, default 15).
