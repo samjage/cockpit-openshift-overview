@@ -34,6 +34,7 @@ let CLUSTER_NAME = null;
 let CLUSTER_ID = null;
 let CLUSTER_ERROR = null;
 let OC_BLOCKED = false;
+let OC_READY = false;   /* false until OC_ENV is resolved; nothing spawns before that */
 let configClusters = [];
 
 /* ---- panel visibility state ---- */
@@ -290,11 +291,11 @@ function clusterPrefix() {
 
 /* Every spawn goes through these three helpers. Each checks OC_BLOCKED first. */
 function blockedRejection() {
-    return Promise.reject(new Error(CLUSTER_ERROR || "No cluster selected"));
+    return Promise.reject(new Error(CLUSTER_ERROR || "Cluster not resolved yet"));
 }
 
 function runOc(args, jsonOutput) {
-    if (OC_BLOCKED) return blockedRejection();
+    if (OC_BLOCKED || !OC_READY) return blockedRejection();
     const fullArgs = ["oc"].concat(args).concat(jsonOutput ? ["-o", "json"] : []);
     return cockpit.spawn(fullArgs, { err: "message", environ: OC_ENV }).then(function (output) {
         return jsonOutput ? JSON.parse(output) : output.trim();
@@ -302,12 +303,12 @@ function runOc(args, jsonOutput) {
 }
 
 function runCmd(args) {
-    if (OC_BLOCKED) return blockedRejection();
+    if (OC_BLOCKED || !OC_READY) return blockedRejection();
     return cockpit.spawn(args, { err: "message", environ: OC_ENV }).then(function (o) { return o.trim(); });
 }
 
 function runRoot(args) {
-    if (OC_BLOCKED) return blockedRejection();
+    if (OC_BLOCKED || !OC_READY) return blockedRejection();
     return cockpit.spawn(args, { err: "message", environ: OC_ENV, superuser: "try" }).then(function (o) { return o.trim(); });
 }
 
@@ -892,6 +893,9 @@ function renderHealth() {
 /* ---- orchestration ---- */
 
 function refresh() {
+    /* blocked cluster: keep the error visible, never start a refresh cycle */
+    if (OC_BLOCKED) { failCluster(CLUSTER_ERROR); return; }
+    if (!OC_READY) return;
     document.getElementById("error-box").style.display = "none";
     document.getElementById("status-msg").textContent = "Refreshing...";
 
@@ -942,12 +946,14 @@ document.addEventListener("DOMContentLoaded", function () {
     }).then(function (env) {
         OC_ENV = env;
         if (OC_BLOCKED) return;
+        OC_READY = true;
         refresh();
         refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
     });
 });
 
 document.addEventListener("visibilitychange", function () {
+    if (OC_BLOCKED || !OC_READY) return;
     if (document.hidden) {
         if (refreshTimer) { window.clearInterval(refreshTimer); refreshTimer = null; }
     } else if (!refreshTimer) {
