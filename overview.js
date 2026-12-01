@@ -29,7 +29,7 @@ function tickClock() {
     var parts = [];
     if (lastUpdated) parts.push("Updated " + lastUpdated.toLocaleTimeString());
     if (timer && lastRefreshStart) {
-        parts.push("next in " + Math.max(0, Math.ceil((lastRefreshStart + intervalMs - Date.now()) / 1000)) + "s");
+        parts.push("next refresh in " + Math.max(0, Math.ceil((lastRefreshStart + intervalMs - Date.now()) / 1000)) + "s");
     } else if (clusters.length) {
         parts.push("auto-refresh paused");
     }
