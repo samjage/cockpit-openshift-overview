@@ -1,5 +1,5 @@
 Name:           cockpit-openshift-overview
-Version:        0.1.3
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Cockpit plugin for OpenShift cluster overview
 
@@ -24,13 +24,16 @@ Lightspeed model info, and Tailscale subnet-router checks.
 
 %install
 mkdir -p %{buildroot}%{_datadir}/cockpit/%{name}
-cp manifest.json index.html app.js style.css \
+cp manifest.json index.html app.js style.css shell.html shell.js \
    %{buildroot}%{_datadir}/cockpit/%{name}/
 
 %files
 %{_datadir}/cockpit/%{name}/
 
 %changelog
+* Tue Dec 01 2026 Sam Jage <sam@samjage.com> - 0.2.0-1
+- Multi-cluster tabs: one isolated iframe per cluster from config.json
+
 * Fri Sep 25 2026 Sam Jage <sam@samjage.com> - 0.1.3-1
 - Fix runRoot() missing superuser escalation — Tailscale masquerade-rule
   check was silently always reporting "Unknown (no root)"

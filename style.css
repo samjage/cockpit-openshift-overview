@@ -240,3 +240,26 @@ h2 { font-size: 15px; margin: 24px 0 10px 0; }
 
 .two-col { display: flex; gap: 16px; flex-wrap: wrap; }
 .two-col > div { flex: 1; min-width: 280px; }
+
+/* ---- multi-cluster shell (shell.html) ---- */
+body.shell { padding: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.cluster-tabs {
+  display: flex; gap: 2px; padding: 8px 12px 0; flex-wrap: wrap;
+  border-bottom: 1px solid var(--border); background: var(--bg);
+}
+.cluster-tab {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border: 1px solid transparent; border-bottom: none;
+  border-radius: 6px 6px 0 0; background: transparent; color: var(--fg-muted);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.cluster-tab:hover { color: var(--fg); }
+.cluster-tab.active {
+  background: var(--card-bg); color: var(--fg); border-color: var(--border); font-weight: 600;
+}
+.status-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--fg-subtle); }
+.status-dot.ok { background: var(--bar-ok); }
+.status-dot.bad { background: var(--bar-bad); }
+.cluster-frames { flex: 1; position: relative; min-height: 0; }
+.cluster-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.cluster-frame.hidden { display: none; }
