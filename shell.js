@@ -9,6 +9,10 @@ const STATUS_CHECK_MS = 60000;
 const MSG_PAUSE = "oco-pause";
 const MSG_RESUME = "oco-resume";
 const MSG_READY = "oco-ready";
+const MSG_CONFIG_CHANGED = "oco-config-changed";
+const SETTINGS = "\u2699 Settings";   /* tab id for the settings page */
+const DEFAULT_TAB = "This host";      /* shown when no clusters are configured */
+const LAST_TAB_KEY = "oco-last-tab";
 
 let clusters = [];          /* [{name, kubeconfig}] from config.json */
 let hostPanels = "first";   /* "first" | "all" | "none" */
@@ -47,6 +51,9 @@ function validClusters(list) {
 }
 
 function frameUrl(name, index) {
+    if (name === SETTINGS) return "settings.html";
+    /* no clusters: plain page with the original kubeconfig discovery */
+    if (name === DEFAULT_TAB) return "index.html?shell=1&host=1";
     var host = hostPanels === "all" || (hostPanels === "first" && index === 0);
     return "index.html?cluster=" + encodeURIComponent(name) +
         "&shell=1&host=" + (host ? "1" : "0");
@@ -54,23 +61,31 @@ function frameUrl(name, index) {
 
 /* ---- tabs ---- */
 
+function tabList() {
+    var list = clusters.length ? clusters.slice() : [{ name: DEFAULT_TAB, kubeconfig: null }];
+    return list.concat([{ name: SETTINGS, kubeconfig: null }]);
+}
+
 function buildTabs() {
     var bar = document.getElementById("cluster-tabs");
     bar.innerHTML = "";
-    clusters.forEach(function (c, i) {
+    tabList().forEach(function (c, i) {
         var btn = document.createElement("button");
         btn.className = "cluster-tab";
         btn.setAttribute("role", "tab");
         btn.setAttribute("data-cluster", c.name);
 
-        var dot = document.createElement("span");
-        dot.className = "status-dot unknown";
-        dot.title = "Not checked yet";
+        if (c.name === SETTINGS) btn.classList.add("settings-tab");
+        else {
+            var dot = document.createElement("span");
+            dot.className = "status-dot unknown";
+            dot.title = c.name === DEFAULT_TAB ? "Default kubeconfig discovery (no clusters configured)" : "Not checked yet";
+            btn.appendChild(dot);
+        }
 
         var label = document.createElement("span");
         label.textContent = c.name;
 
-        btn.appendChild(dot);
         btn.appendChild(label);
         btn.addEventListener("click", function () { activate(c.name, i); });
         bar.appendChild(btn);
@@ -87,6 +102,7 @@ function activate(name, index) {
         frames[name] = f;
     }
     activeName = name;
+    try { window.localStorage.setItem(LAST_TAB_KEY, name); } catch (e) { /* storage unavailable */ }
 
     Object.keys(frames).forEach(function (n) {
         var isActive = n === name;
@@ -110,7 +126,14 @@ function send(frame, type) {
    This covers pause messages sent before the frame's listener existed. */
 window.addEventListener("message", function (e) {
     if (e.origin !== window.location.origin) return;
-    if (!e.data || e.data.type !== MSG_READY) return;
+    if (!e.data) return;
+    if (e.data.type === MSG_CONFIG_CHANGED && frames[SETTINGS] &&
+        frames[SETTINGS].contentWindow === e.source) {
+        /* settings saved: rebuild everything from the new config */
+        window.location.reload();
+        return;
+    }
+    if (e.data.type !== MSG_READY) return;
     Object.keys(frames).forEach(function (n) {
         if (frames[n].contentWindow === e.source) {
             send(frames[n], n === activeName ? MSG_RESUME : MSG_PAUSE);
@@ -167,13 +190,13 @@ document.addEventListener("DOMContentLoaded", function () {
         clusters = validClusters(cfg && cfg.clusters);
         if (cfg && ["first", "all", "none"].indexOf(cfg.hostPanels) !== -1) hostPanels = cfg.hostPanels;
 
-        if (clusters.length === 0) {
-            /* no clusters configured: behave exactly like the old single page */
-            window.location.replace("index.html");
-            return;
-        }
         buildTabs();
-        activate(clusters[0].name, 0);
+        var tabs = tabList();
+        var last = null;
+        try { last = window.localStorage.getItem(LAST_TAB_KEY); } catch (e) { /* storage unavailable */ }
+        var idx = 0;
+        tabs.forEach(function (t, i) { if (t.name === last) idx = i; });
+        activate(tabs[idx].name, idx);
         checkAll();
         window.setInterval(checkAll, STATUS_CHECK_MS);
     });

@@ -20,7 +20,7 @@ window.addEventListener("unhandledrejection", function (e) {
 const LIGHTSPEED_NAMESPACE = "openshift-lightspeed";
 const PROMETHEUS_NAMESPACE = "openshift-monitoring";
 const PROMETHEUS_LABEL = "app.kubernetes.io/name=prometheus";
-const AUTO_REFRESH_MS = 15000;
+let AUTO_REFRESH_MS = 15000;   /* config.json "refreshSeconds" overrides (5-600) */
 
 let OC_ENV = [];
 let refreshTimer = null;
@@ -75,6 +75,9 @@ function loadConfig() {
                 var cfg = JSON.parse(raw);
                 if (Array.isArray(cfg.hidden)) userHidden = new Set(cfg.hidden);
                 if (Array.isArray(cfg.clusters)) configClusters = cfg.clusters;
+                if (typeof cfg.refreshSeconds === "number" && cfg.refreshSeconds >= 5 && cfg.refreshSeconds <= 600) {
+                    AUTO_REFRESH_MS = Math.round(cfg.refreshSeconds) * 1000;
+                }
             } catch (e) {
                 console.warn("[config] parse failed:", e);
             }

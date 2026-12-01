@@ -16,6 +16,15 @@ exactly as before.
 - Status dot per tab from `oc whoami --request-timeout=5s` every 60s.
 - `hostPanels` setting (`first` default, `all`, `none`) for the host-level
   Tailscale panel.
+- Settings tab (gear): add clusters from detected kubeconfigs (multi-context
+  files are split per context), pasted kubeconfigs, or `oc login` (token or
+  username/password); a cluster is only added after `oc whoami` passes.
+  Rename, reorder, remove (never deletes the kubeconfig file), test, Tailscale
+  placement, refresh interval and panel visibility.
+- `refreshSeconds` setting (5-600, default 15).
+- With no clusters configured the shell shows a "This host" tab (original
+  kubeconfig discovery) plus Settings.
+- Shell remembers the last open tab.
 - Cluster name shown in the header and in every write-action confirm dialog;
   single-CSR Approve now asks for confirmation.
 
