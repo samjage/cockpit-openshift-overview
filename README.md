@@ -5,10 +5,12 @@
 ![Cockpit](https://img.shields.io/badge/cockpit-%E2%89%A5286-informational)
 ![Last commit](https://img.shields.io/github/last-commit/samjage/cockpit-openshift-overview)
 
-A [Cockpit](https://cockpit-project.org/) plugin that gives you a single-page,
-at-a-glance view of an OpenShift cluster — node readiness and resource usage,
-operator health, firing alerts, pending CSRs with one-click approve, storage
-classes, OpenShift Lightspeed model info, and Tailscale subnet-router checks.
+A [Cockpit](https://cockpit-project.org/) plugin that gives you an
+at-a-glance view of one or more OpenShift clusters — node readiness and
+resource usage, operator health, firing alerts, pending CSRs with one-click
+approve, storage classes, OpenShift Lightspeed model info, and Tailscale
+subnet-router checks. Each cluster gets its own isolated tab, with an
+**All clusters** overview and a **Settings** tab for adding clusters.
 
 <p align="center">
   <img src="screenshots/all-clusters.png" alt="All clusters overview" width="90%"><br>
@@ -34,17 +36,20 @@ classes, OpenShift Lightspeed model info, and Tailscale subnet-router checks.
 
 | | |
 |---|---|
+| **Multiple clusters** | One tab per cluster, each isolated with its own kubeconfig; status dot per tab; hidden tabs paused ([details](#multiple-clusters)) |
+| **All clusters overview** | Read-only cards per cluster: health, version and updates, node chips, operators, alerts, PVCs, CPU and memory; rows or grid; CSV export and Print / PDF |
+| **Settings** | Add clusters from detected kubeconfigs, a pasted kubeconfig, or `oc login`; rename, reorder, remove, test; refresh intervals and panel visibility |
 | **Cluster health hero** | Green when all nodes are ready and no operators are degraded, red otherwise |
 | **Nodes** | Ready/NotReady status, roles, kubelet version, age, CPU/memory bars, cordon/uncordon buttons |
 | **Operators** | Surfaces anything Degraded, Progressing, or not Available |
 | **Firing alerts** | Pulled live from Prometheus, `Watchdog` filtered out |
-| **Pending CSRs** | Per-row and bulk approve |
+| **Pending CSRs** | Per-row and bulk approve; every write action's confirmation names the cluster |
 | **Storage** | Storage classes and per-node free space from TopoLVM annotations |
 | **OpenShift Lightspeed** | Model and provider from `OLSConfig`, live running state from the pod |
 | **Tailscale** | Advertised subnet routes, masquerade rule, return route |
 | **Panel visibility menu** | Show/hide any section from a toolbar menu; choices persist across sessions |
 | **Auto-hide** | Lightspeed and Tailscale panels hide themselves when their backends aren't present, and reappear automatically once they are |
-| **Auto-refresh** | Every 15 seconds while the tab is visible; pauses when the tab is hidden |
+| **Auto-refresh** | Every 15 seconds by default (configurable) while the tab is visible, with a "next refresh in" countdown; pauses when the tab is hidden |
 
 ## Requirements
 
