@@ -44,6 +44,25 @@ const PAGE_PARAMS = new URLSearchParams(window.location.search);
 const IN_SHELL = PAGE_PARAMS.get("shell") === "1" && window.parent !== window;
 const HOST_PANELS = PAGE_PARAMS.get("host") !== "0";
 let PAUSED = IN_SHELL;
+
+/* ---- refresh clock (display only; never triggers a refresh) ---- */
+let lastRefreshStart = null;
+let lastUpdated = null;
+
+function tickClock() {
+    var el = document.getElementById("refresh-clock");
+    if (!el) return;
+    var parts = [];
+    if (lastUpdated) parts.push("Updated " + lastUpdated.toLocaleTimeString());
+    if (refreshTimer && lastRefreshStart) {
+        var left = Math.max(0, Math.ceil((lastRefreshStart + AUTO_REFRESH_MS - Date.now()) / 1000));
+        parts.push("next in " + left + "s");
+    } else if (OC_READY && !OC_BLOCKED) {
+        parts.push("auto-refresh paused");
+    }
+    el.textContent = parts.join(" · ");
+}
+window.setInterval(tickClock, 1000);
 let configClusters = [];
 
 /* ---- panel visibility state ---- */
@@ -910,6 +929,7 @@ function refresh() {
     if (!OC_READY || PAUSED) return;
     document.getElementById("error-box").style.display = "none";
     document.getElementById("status-msg").textContent = "Refreshing...";
+    lastRefreshStart = Date.now();
 
     healthState = {
         nodesReady: null,
@@ -930,6 +950,8 @@ function refresh() {
         loadConsoleLink()
     ]).then(function () {
         renderHealth();
+        lastUpdated = new Date();
+        tickClock();
         document.getElementById("status-msg").textContent =
             "Last updated " + new Date().toLocaleTimeString();
     }).catch(function (err) {
@@ -940,7 +962,10 @@ function refresh() {
 
 document.addEventListener("DOMContentLoaded", function () {
     var btn = document.getElementById("refresh-btn");
-    if (btn) btn.addEventListener("click", refresh);
+    /* manual refresh restarts the interval so the countdown stays truthful */
+    if (btn) btn.addEventListener("click", function () {
+        if (refreshTimer) { stopRefreshing(); startRefreshing(); } else refresh();
+    });
 
     setupPanelMenu();
     loadVersion();
@@ -972,10 +997,12 @@ function startRefreshing() {
     if (OC_BLOCKED || !OC_READY || PAUSED || refreshTimer) return;
     refresh();
     refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
+    tickClock();
 }
 
 function stopRefreshing() {
     if (refreshTimer) { window.clearInterval(refreshTimer); refreshTimer = null; }
+    tickClock();
 }
 
 /* pause/resume from shell.js; only trust our own parent on our own origin */
