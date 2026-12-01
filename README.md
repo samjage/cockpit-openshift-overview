@@ -11,8 +11,10 @@ operator health, firing alerts, pending CSRs with one-click approve, storage
 classes, OpenShift Lightspeed model info, and Tailscale subnet-router checks.
 
 <p align="center">
-  <img src="Screenshot1.png" alt="Cluster overview" width="90%"><br>
-  <img src="Screenshot2.png" alt="Nodes and operators detail" width="90%">
+  <img src="screenshots/all-clusters.png" alt="All clusters overview" width="90%"><br>
+  <img src="screenshots/cluster-tab.png" alt="Cluster tab: health, nodes, operators, alerts" width="90%"><br>
+  <img src="screenshots/cluster-tab-lower.png" alt="Cluster tab: storage, Lightspeed, Tailscale" width="90%"><br>
+  <img src="screenshots/settings.png" alt="Settings: clusters, add a cluster, display" width="90%">
 </p>
 
 ## Contents
