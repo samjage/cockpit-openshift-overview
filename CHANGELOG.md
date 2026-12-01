@@ -30,6 +30,9 @@ exactly as before.
   via the browser. Refreshes every
   `overviewSeconds` (15-3600, default 60) only while open; `overview: false`
   hides the tab.
+- Refresh clock next to Refresh on cluster tabs and the overview: last update
+  time and a countdown to the next one ("auto-refresh paused" when hidden).
+  Manual Refresh restarts the interval.
 - `refreshSeconds` setting (5-600, default 15).
 - With no clusters configured the shell shows a "This host" tab (original
   kubeconfig discovery) plus Settings.

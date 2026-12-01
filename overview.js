@@ -19,6 +19,23 @@ let inflight = {};      /* name -> true while fetching */
 let intervalMs = 60000;
 let timer = null;
 let paused = IN_SHELL;  /* in the shell, wait for resume like the cluster tabs */
+let lastRefreshStart = null;
+let lastUpdated = null;
+
+/* display only; never triggers a refresh */
+function tickClock() {
+    var el = $("refresh-clock");
+    if (!el) return;
+    var parts = [];
+    if (lastUpdated) parts.push("Updated " + lastUpdated.toLocaleTimeString());
+    if (timer && lastRefreshStart) {
+        parts.push("next in " + Math.max(0, Math.ceil((lastRefreshStart + intervalMs - Date.now()) / 1000)) + "s");
+    } else if (clusters.length) {
+        parts.push("auto-refresh paused");
+    }
+    el.textContent = parts.join(" · ");
+}
+window.setInterval(tickClock, 1000);
 
 function $(id) { return document.getElementById(id); }
 
@@ -382,12 +399,15 @@ function setView(v) {
 
 function refreshAll() {
     if (paused) return;
+    lastRefreshStart = Date.now();
     clusters.forEach(function (c) {
         if (inflight[c.name]) return;
         inflight[c.name] = true;
         fetchCluster(c).then(function (r) {
             results[c.name] = r;
             renderCard(r);
+            lastUpdated = new Date();
+            tickClock();
         }).then(function () { inflight[c.name] = false; updateSub(); });
     });
 }
@@ -410,6 +430,7 @@ function start() {
 
 function stop() {
     if (timer) { window.clearInterval(timer); timer = null; }
+    tickClock();
 }
 
 window.addEventListener("message", function (e) {
@@ -460,7 +481,8 @@ function exportCsv() {
 
 document.addEventListener("DOMContentLoaded", function () {
     $("ov-refresh-btn").addEventListener("click", function () {
-        var was = paused; paused = false; refreshAll(); paused = was;
+        if (timer) { stop(); start(); }
+        else { var was = paused; paused = false; refreshAll(); paused = was; }
     });
     $("ov-csv-btn").addEventListener("click", exportCsv);
     $("ov-pdf-btn").addEventListener("click", function () { window.print(); });
