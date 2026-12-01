@@ -21,6 +21,7 @@ classes, OpenShift Lightspeed model info, and Tailscale subnet-router checks.
 - [Requirements](#requirements)
 - [Install](#install)
 - [Kubeconfig](#kubeconfig)
+- [Multiple clusters](#multiple-clusters)
 - [Panel visibility](#panel-visibility)
 - [Uninstall](#uninstall)
 - [Development](#development)
@@ -85,6 +86,49 @@ echo /path/to/your/kubeconfig > ~/.config/cockpit-openshift-overview/kubeconfig
 
 To see which path was picked, open the browser dev console (F12) and look
 for a line beginning with `[kubeconfig]`.
+
+## Multiple clusters
+
+Since 0.2.0 the plugin can show several clusters, one tab each, plus an
+**All clusters** overview and a **Settings** tab.
+
+- Add clusters in **Settings**: pick a kubeconfig detected on the host
+  (files with several contexts are split, one file per cluster), paste a
+  kubeconfig, or log in with `oc login` (token or username/password). A
+  cluster is only added once `oc whoami` succeeds against it.
+- Each cluster uses **its own kubeconfig file**. Every tab is a separate
+  iframe running `index.html?cluster=<name>` with only that file in
+  `KUBECONFIG`, so data and actions can't cross between clusters. An unknown
+  name or missing file shows an error and runs nothing.
+- Every write action (cordon, uncordon, approve) names the cluster in its
+  confirmation dialog.
+- Hidden tabs are paused. Each tab's status dot comes from a light
+  `oc whoami` every 60 seconds.
+- **All clusters** is read-only: health, version and updates, node chips,
+  operators, alerts, PVCs, CPU and memory per cluster, in rows or a grid,
+  with CSV export and Print / PDF.
+
+The cluster list lives in `config.json`:
+
+```json
+{
+  "clusters": [
+    { "name": "lab",  "kubeconfig": "/home/admin/install-dir/auth/kubeconfig" },
+    { "name": "prod", "kubeconfig": "/home/admin/kubeconfigs/prod.kubeconfig" }
+  ],
+  "hostPanels": "first",
+  "refreshSeconds": 15,
+  "overview": true,
+  "overviewSeconds": 60,
+  "hidden": []
+}
+```
+
+With no `clusters`, the plugin works as before on the host's default
+kubeconfig (a "This host" tab), and Settings is still available.
+
+After installing or updating to a version that adds files, log out of
+Cockpit and back in; Cockpit only picks up new plugin files at login.
 
 ## Panel visibility
 
