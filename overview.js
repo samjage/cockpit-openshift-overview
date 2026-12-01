@@ -8,6 +8,7 @@
 const PROMETHEUS_NAMESPACE = "openshift-monitoring";
 const PROMETHEUS_LABEL = "app.kubernetes.io/name=prometheus";
 const REQ_TIMEOUT = "--request-timeout=10s";
+const VIEW_KEY = "oco-overview-view";
 
 const PARAMS = new URLSearchParams(window.location.search);
 const IN_SHELL = PARAMS.get("shell") === "1" && window.parent !== window;
@@ -27,16 +28,40 @@ function esc(s) {
     });
 }
 
+/* oc prints klog lines ("E1201 15:54:56.08 ... memcache.go:265] ...") before the
+   real error. Keep the last line that is not klog noise. */
 function errText(err) {
-    return (err && err.message ? err.message : String(err)).split("\n")[0].slice(0, 200);
+    var lines = (err && err.message ? err.message : String(err)).split("\n")
+        .map(function (l) { return l.trim(); }).filter(Boolean);
+    var real = lines.filter(function (l) { return !/^[EWIF]\d{4} \d\d:\d\d:\d\d/.test(l); });
+    return (real.length ? real[real.length - 1] : lines[lines.length - 1] || "error").slice(0, 200);
+}
+
+function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+
+/* "250m" -> 0.25 cores; "4" -> 4 */
+function cpuCores(v) {
+    if (!v) return 0;
+    v = String(v);
+    return /m$/.test(v) ? parseFloat(v) / 1000 : parseFloat(v);
+}
+
+/* "16Gi" / "1234Mi" / "1024Ki" / bytes -> bytes */
+function memBytes(v) {
+    if (!v) return 0;
+    var m = String(v).match(/^([\d.]+)(Ki|Mi|Gi|Ti|K|M|G|T)?$/);
+    if (!m) return 0;
+    var mult = { Ki: 1024, Mi: 1048576, Gi: 1073741824, Ti: 1099511627776, K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
+    return parseFloat(m[1]) * (m[2] ? mult[m[2]] : 1);
 }
 
 /* ---- data (per cluster, env built locally) ---- */
 
 function fetchCluster(c) {
     var env = ["KUBECONFIG=" + c.kubeconfig];
+    /* the timeout goes before args: after "--" it would be handed to the exec'd command */
     function oc(args, json) {
-        return cockpit.spawn(["oc"].concat(args, [REQ_TIMEOUT], json ? ["-o", "json"] : []),
+        return cockpit.spawn(["oc", REQ_TIMEOUT].concat(args, json ? ["-o", "json"] : []),
             { err: "message", environ: env })
             .then(function (out) { return json ? JSON.parse(out) : out.trim(); });
     }
@@ -51,10 +76,15 @@ function fetchCluster(c) {
             var arr = ((p.data && p.data.alerts) || []).filter(function (a) {
                 return a.labels && a.labels.alertname !== "Watchdog";
             });
+            function sev(s) { return arr.filter(function (a) { return a.labels.severity === s; }); }
+            var crit = sev("critical"), warn = sev("warning");
             return {
-                critical: arr.filter(function (a) { return a.labels.severity === "critical"; }).length,
-                warning: arr.filter(function (a) { return a.labels.severity === "warning"; }).length,
-                total: arr.length
+                critical: crit.length,
+                warning: warn.length,
+                info: arr.length - crit.length - warn.length,
+                top: crit.concat(warn).slice(0, 4).map(function (a) {
+                    return a.labels.alertname + (a.labels.namespace ? " (" + a.labels.namespace + ")" : "");
+                })
             };
         });
     }
@@ -67,46 +97,88 @@ function fetchCluster(c) {
 
     /* cluster version first: if it fails the cluster is unreachable, skip the rest */
     return oc(["get", "clusterversion", "version"], true).then(function (cv) {
+        var st = cv.status || {};
         r.clusterID = cv.spec.clusterID || "";
-        r.version = cv.status && cv.status.desired ? cv.status.desired.version : "?";
-        var prog = (cv.status.conditions || []).find(function (x) { return x.type === "Progressing"; });
-        r.updating = !!(prog && prog.status === "True" && cv.status.history &&
-            cv.status.history[0] && cv.status.history[0].state === "Partial");
+        r.channel = cv.spec.channel || "";
+        r.version = st.desired ? st.desired.version : "?";
+        r.updatesAvailable = (st.availableUpdates || []).length;
+        var prog = (st.conditions || []).find(function (x) { return x.type === "Progressing"; });
+        r.updating = !!(prog && prog.status === "True" && st.history && st.history[0] && st.history[0].state === "Partial");
         r.updateMsg = r.updating && prog.message ? prog.message : "";
 
         return Promise.allSettled([
             oc(["get", "nodes"], true),
             oc(["get", "clusteroperators"], true),
             oc(["get", "csr"], true),
-            alerts()
+            alerts(),
+            oc(["adm", "top", "nodes", "--no-headers"], false),
+            oc(["get", "pvc", "-A"], true),
+            oc(["whoami", "--show-server"], false)
         ]);
     }).then(function (s) {
-        if (s[0].status === "fulfilled") {
-            r.nodes = s[0].value.items.map(function (n) {
+        var ok = function (i) { return s[i].status === "fulfilled" ? s[i].value : null; };
+
+        var nodeList = ok(0), top = ok(4);
+        if (nodeList) {
+            var usage = {};
+            (top || "").split("\n").forEach(function (line) {
+                var p = line.trim().split(/\s+/);
+                if (p.length >= 5) usage[p[0]] = { cpu: cpuCores(p[1]), cpuPct: parseInt(p[2], 10), mem: memBytes(p[3]), memPct: parseInt(p[4], 10) };
+            });
+            var cpuUsed = 0, cpuCap = 0, memUsed = 0, memCap = 0;
+            r.nodes = nodeList.items.map(function (n) {
                 var ready = (n.status.conditions || []).find(function (x) { return x.type === "Ready"; });
                 var roles = Object.keys(n.metadata.labels || {})
                     .filter(function (k) { return k.indexOf("node-role.kubernetes.io/") === 0; })
                     .map(function (k) { return k.split("/")[1]; });
+                var u = usage[n.metadata.name];
+                var alloc = n.status.allocatable || {};
+                if (u) {
+                    cpuUsed += u.cpu; cpuCap += cpuCores(alloc.cpu);
+                    memUsed += u.mem; memCap += memBytes(alloc.memory);
+                }
                 return {
                     name: n.metadata.name,
                     ready: !!(ready && ready.status === "True"),
                     cordoned: !!n.spec.unschedulable,
-                    roles: roles.join(",")
+                    roles: roles.join(","),
+                    cpuPct: u ? u.cpuPct : null,
+                    memPct: u ? u.memPct : null,
+                    kubelet: n.status.nodeInfo ? n.status.nodeInfo.kubeletVersion : ""
                 };
             });
+            if (cpuCap > 0) r.cpuPct = Math.round(cpuUsed / cpuCap * 100);
+            if (memCap > 0) r.memPct = Math.round(memUsed / memCap * 100);
+            if (cpuCap > 0) r.cpuText = cpuUsed.toFixed(1) + " / " + cpuCap.toFixed(0) + " cores";
+            if (memCap > 0) r.memText = (memUsed / 1073741824).toFixed(0) + " / " + (memCap / 1073741824).toFixed(0) + " GiB";
         }
-        if (s[1].status === "fulfilled") {
-            r.degraded = s[1].value.items.filter(function (op) {
-                var d = (op.status.conditions || []).find(function (x) { return x.type === "Degraded"; });
-                return d && d.status === "True";
-            }).map(function (op) { return op.metadata.name; });
+
+        var ops = ok(1);
+        if (ops) {
+            r.operators = { total: ops.items.length, degraded: [], progressing: [], unavailable: [] };
+            ops.items.forEach(function (op) {
+                var cond = {};
+                (op.status.conditions || []).forEach(function (x) { cond[x.type] = x.status; });
+                if (cond.Degraded === "True") r.operators.degraded.push(op.metadata.name);
+                else if (cond.Available === "False") r.operators.unavailable.push(op.metadata.name);
+                else if (cond.Progressing === "True") r.operators.progressing.push(op.metadata.name);
+            });
         }
-        if (s[2].status === "fulfilled") {
-            r.pendingCsrs = s[2].value.items.filter(function (x) {
-                return !x.status || Object.keys(x.status).length === 0;
-            }).length;
+
+        var csr = ok(2);
+        if (csr) r.pendingCsrs = csr.items.filter(function (x) { return !x.status || Object.keys(x.status).length === 0; }).length;
+
+        r.alerts = ok(3);
+
+        var pvc = ok(5);
+        if (pvc) {
+            r.pvcs = { Bound: 0, Pending: 0, Lost: 0 };
+            pvc.items.forEach(function (p) {
+                var ph = p.status && p.status.phase;
+                if (r.pvcs[ph] !== undefined) r.pvcs[ph]++;
+            });
         }
-        r.alerts = s[3].status === "fulfilled" ? s[3].value : null;
+        r.server = ok(6) || "";
         return r;
     }).catch(function (err) {
         r.error = errText(err);
@@ -120,18 +192,51 @@ function health(r) {
     var bad = [], warn = [];
     if (r.nodes) {
         var notReady = r.nodes.filter(function (n) { return !n.ready; }).length;
-        if (notReady) bad.push(notReady + " node" + (notReady === 1 ? "" : "s") + " not ready");
+        if (notReady) bad.push(plural(notReady, "node") + " not ready");
         var cordoned = r.nodes.filter(function (n) { return n.cordoned; }).length;
         if (cordoned) warn.push(cordoned + " cordoned");
     } else bad.push("nodes unknown");
-    if (r.degraded && r.degraded.length) bad.push(r.degraded.length + " degraded operator" + (r.degraded.length === 1 ? "" : "s"));
-    if (r.alerts && r.alerts.critical) bad.push(r.alerts.critical + " critical alert" + (r.alerts.critical === 1 ? "" : "s"));
-    if (r.alerts && r.alerts.warning) warn.push(r.alerts.warning + " warning alert" + (r.alerts.warning === 1 ? "" : "s"));
-    if (r.pendingCsrs) warn.push(r.pendingCsrs + " pending CSR" + (r.pendingCsrs === 1 ? "" : "s"));
+    if (r.operators && r.operators.degraded.length) bad.push(plural(r.operators.degraded.length, "degraded operator"));
+    if (r.operators && r.operators.unavailable.length) bad.push(plural(r.operators.unavailable.length, "unavailable operator"));
+    if (r.alerts && r.alerts.critical) bad.push(plural(r.alerts.critical, "critical alert"));
+    if (r.alerts && r.alerts.warning) warn.push(plural(r.alerts.warning, "warning alert"));
+    if (r.pendingCsrs) warn.push(plural(r.pendingCsrs, "pending CSR"));
+    if (r.pvcs && (r.pvcs.Pending || r.pvcs.Lost)) warn.push((r.pvcs.Pending + r.pvcs.Lost) + " PVCs not bound");
     if (r.updating) warn.push("update in progress");
     if (bad.length) return { state: "bad", title: "Needs attention", issues: bad.concat(warn) };
     if (warn.length) return { state: "warn", title: "Healthy with warnings", issues: warn };
     return { state: "ok", title: "Healthy", issues: [] };
+}
+
+/* ---- chart pieces (plain HTML; counts always printed, never color alone) ---- */
+
+/* Segmented bar: one whole split into a few status parts, each labeled with its count. */
+function segBar(title, parts, unknownText) {
+    var total = parts.reduce(function (a, p) { return a + p.n; }, 0);
+    var html = '<div class="ov-seg"><div class="ov-seg-head"><span class="label">' + esc(title) + "</span>" +
+        '<span class="ov-seg-total">' + (unknownText ? "?" : total) + "</span></div>";
+    if (unknownText) return html + '<div class="hint">' + esc(unknownText) + "</div></div>";
+    html += '<div class="ov-seg-bar" role="img" aria-label="' + esc(title + ": " + parts.map(function (p) { return p.n + " " + p.label; }).join(", ")) + '">';
+    if (total === 0) html += '<span class="ov-seg-part empty" style="flex:1" title="none"></span>';
+    parts.forEach(function (p) {
+        if (p.n > 0) html += '<span class="ov-seg-part ' + p.cls + '" style="flex:' + p.n + '" title="' + esc(p.n + " " + p.label + (p.names && p.names.length ? ": " + p.names.join(", ") : "")) + '"></span>';
+    });
+    html += '</div><div class="ov-seg-legend">' + parts.map(function (p) {
+        return '<span class="' + (p.n ? "" : "zero") + '"><i class="sw ' + p.cls + '"></i>' + p.n + " " + esc(p.label) + "</span>";
+    }).join("") + "</div></div>";
+    return html;
+}
+
+/* Meter: one ratio against its limit. */
+function meter(title, pct, detail) {
+    if (pct === undefined || pct === null) {
+        return '<div class="ov-meter"><div class="ov-seg-head"><span class="label">' + esc(title) + '</span><span class="ov-seg-total">?</span></div><div class="hint">metrics unavailable</div></div>';
+    }
+    var cls = pct >= 85 ? "bad" : pct >= 60 ? "warn" : "ok";
+    return '<div class="ov-meter"><div class="ov-seg-head"><span class="label">' + esc(title) + "</span>" +
+        '<span class="ov-seg-total">' + pct + "%</span></div>" +
+        '<div class="bar-track" title="' + esc(title + " " + pct + "% · " + (detail || "")) + '"><div class="bar-fill ' + cls + '" style="width:' + Math.min(pct, 100) + '%"></div></div>' +
+        '<div class="hint">' + esc(detail || "") + "</div></div>";
 }
 
 /* ---- render ---- */
@@ -139,6 +244,10 @@ function health(r) {
 function buildCards() {
     var root = $("ov-cards");
     root.innerHTML = "";
+    if (clusters.length === 0) {
+        root.innerHTML = '<div class="hint">No clusters configured. Add some in Settings.</div>';
+        return;
+    }
     clusters.forEach(function (c) {
         var card = document.createElement("section");
         card.className = "ov-card";
@@ -147,6 +256,7 @@ function buildCards() {
             '<div class="health-title">' + esc(c.name) + " · checking...</div>" +
             '<div class="health-sub"></div></div></div>';
         card.addEventListener("click", function (e) {
+            if (e.target.closest && e.target.closest("a")) return;
             if (IN_SHELL) window.parent.postMessage({ type: "oco-open-tab", name: c.name }, window.location.origin);
         });
         root.appendChild(card);
@@ -167,37 +277,92 @@ function renderCard(r) {
     var h = health(r);
     var html = '<div class="health-hero ' + h.state + '"><span class="health-dot"></span><div>' +
         '<div class="health-title">' + esc(r.name) + " · " + esc(h.title) + "</div>" +
-        '<div class="health-sub">' + esc(h.issues.join(" · ") || "All nodes ready · no degraded operators") + "</div>" +
+        '<div class="health-sub">' + esc(h.issues.join(" · ") || "All nodes ready · operators healthy · no alerts") + "</div>" +
         "</div></div>";
+
     if (!r.error) {
-        var ready = r.nodes ? r.nodes.filter(function (n) { return n.ready; }).length : "?";
-        var total = r.nodes ? r.nodes.length : "?";
-        html += '<div class="ov-stats">' +
-            stat("Version", r.version + (r.updating ? " (updating)" : "")) +
-            stat("Nodes", ready + " / " + total) +
-            stat("Degraded ops", r.degraded ? r.degraded.length : "?") +
-            stat("Alerts crit/warn", r.alerts ? r.alerts.critical + " / " + r.alerts.warning : "?") +
-            stat("Pending CSRs", r.pendingCsrs === undefined ? "?" : r.pendingCsrs) +
+        var nodes = r.nodes || [];
+        var ready = nodes.filter(function (n) { return n.ready && !n.cordoned; });
+        var cord = nodes.filter(function (n) { return n.ready && n.cordoned; });
+        var notReady = nodes.filter(function (n) { return !n.ready; });
+        var names = function (list) { return list.map(function (n) { return n.name; }); };
+        var op = r.operators;
+
+        html += '<div class="ov-body">';
+
+        /* left: identity */
+        html += '<div class="ov-col ov-info">' +
+            info("Version", r.version + (r.updating ? " (updating)" : "")) +
+            info("Channel", r.channel || "-") +
+            info("Updates", r.updatesAvailable ? r.updatesAvailable + " available" : "none available") +
+            info("API", r.server || "-") +
+            info("Cluster ID", r.clusterID || "-") +
+            (r.updateMsg ? '<div class="hint">' + esc(r.updateMsg) + "</div>" : "") +
             "</div>";
-        if (r.updateMsg) html += '<div class="hint">' + esc(r.updateMsg) + "</div>";
-        if (r.nodes) {
-            html += '<div class="ov-chips">' + r.nodes.map(function (n) {
+
+        /* middle: part-to-whole bars and meters */
+        html += '<div class="ov-col ov-charts">' +
+            segBar("Nodes", [
+                { n: ready.length, label: "ready", cls: "ok", names: names(ready) },
+                { n: cord.length, label: "cordoned", cls: "warn", names: names(cord) },
+                { n: notReady.length, label: "not ready", cls: "bad", names: names(notReady) }
+            ], r.nodes ? null : "unavailable") +
+            segBar("Operators", op ? [
+                { n: op.total - op.degraded.length - op.unavailable.length - op.progressing.length, label: "healthy", cls: "ok" },
+                { n: op.progressing.length, label: "progressing", cls: "info", names: op.progressing },
+                { n: op.degraded.length + op.unavailable.length, label: "degraded / unavailable", cls: "bad", names: op.degraded.concat(op.unavailable) }
+            ] : [], op ? null : "unavailable") +
+            segBar("Firing alerts", r.alerts ? [
+                { n: r.alerts.critical, label: "critical", cls: "bad" },
+                { n: r.alerts.warning, label: "warning", cls: "warn" },
+                { n: r.alerts.info, label: "info", cls: "info" }
+            ] : [], r.alerts ? null : "Prometheus unavailable") +
+            segBar("PVCs", r.pvcs ? [
+                { n: r.pvcs.Bound, label: "bound", cls: "ok" },
+                { n: r.pvcs.Pending, label: "pending", cls: "warn" },
+                { n: r.pvcs.Lost, label: "lost", cls: "bad" }
+            ] : [], r.pvcs ? null : "unavailable") +
+            meter("CPU (used / allocatable)", r.cpuPct, r.cpuText) +
+            meter("Memory (used / allocatable)", r.memPct, r.memText) +
+            "</div>";
+
+        /* right: nodes and top problems */
+        html += '<div class="ov-col ov-detail"><div class="label">Nodes</div><div class="ov-chips">' +
+            nodes.map(function (n) {
                 var cls = !n.ready ? "notready" : n.cordoned ? "schedulingdisabled" : "ready";
-                var label = !n.ready ? "NotReady" : n.cordoned ? "Cordoned" : "Ready";
-                return '<span class="badge ' + cls + '" title="' + esc(n.name + " · " + (n.roles || "no role") + " · " + label) + '">' +
-                    esc(n.name) + "</span>";
+                var state = !n.ready ? "NotReady" : n.cordoned ? "Cordoned" : "Ready";
+                var use = n.cpuPct !== null ? " · CPU " + n.cpuPct + "% · Mem " + n.memPct + "%" : "";
+                return '<span class="badge ' + cls + '" title="' + esc(n.name + " · " + (n.roles || "no role") + " · " + state + use + (n.kubelet ? " · " + n.kubelet : "")) + '">' +
+                    esc(n.name) + (cls === "ready" ? "" : " · " + state) + "</span>";
             }).join("") + "</div>";
+        if (r.alerts && r.alerts.top.length) {
+            html += '<div class="label ov-gap">Top alerts</div><ul class="ov-list">' +
+                r.alerts.top.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ul>";
         }
-        if (r.degraded && r.degraded.length) html += '<div class="hint">Degraded: ' + esc(r.degraded.join(", ")) + "</div>";
+        if (op && (op.degraded.length || op.unavailable.length)) {
+            html += '<div class="label ov-gap">Degraded / unavailable operators</div><div class="hint">' +
+                esc(op.degraded.concat(op.unavailable).join(", ")) + "</div>";
+        }
+        if (r.pendingCsrs) html += '<div class="label ov-gap">Pending CSRs</div><div class="hint">' + r.pendingCsrs + " waiting · approve in the " + esc(r.name) + " tab</div>";
+        html += "</div></div>";
     }
-    html += '<div class="hint ov-meta">' + (r.clusterID ? "Cluster ID " + esc(r.clusterID) + " · " : "") +
-        "checked " + r.checked.toLocaleTimeString() + "</div>";
+    html += '<div class="hint ov-meta">checked ' + r.checked.toLocaleTimeString() + " · click to open " + esc(r.name) + "</div>";
     card.className = "ov-card " + h.state;
     card.innerHTML = html;
 }
 
-function stat(label, value) {
-    return '<div class="ov-stat"><div class="label">' + esc(label) + '</div><div class="value">' + esc(value) + "</div></div>";
+function info(k, v) {
+    return '<div class="ov-info-row"><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + "</span></div>";
+}
+
+/* ---- view toggle (per viewer, browser storage) ---- */
+
+function setView(v) {
+    $("ov-cards").className = "ov-cards " + (v === "grid" ? "grid" : "rows");
+    document.querySelectorAll("[data-view]").forEach(function (b) {
+        b.classList.toggle("active", b.getAttribute("data-view") === v);
+    });
+    try { window.localStorage.setItem(VIEW_KEY, v); } catch (e) { /* storage unavailable */ }
 }
 
 /* ---- refresh loop ---- */
@@ -216,7 +381,10 @@ function refreshAll() {
 
 function updateSub() {
     var n = Object.keys(results).length;
-    $("ov-sub").textContent = clusters.length + " cluster" + (clusters.length === 1 ? "" : "s") +
+    var counts = { ok: 0, warn: 0, bad: 0 };
+    Object.keys(results).forEach(function (k) { counts[health(results[k]).state]++; });
+    $("ov-sub").textContent = plural(clusters.length, "cluster") +
+        (n ? " · " + counts.ok + " healthy, " + counts.warn + " with warnings, " + counts.bad + " need attention" : "") +
         " · refreshes every " + Math.round(intervalMs / 1000) + "s while this tab is open" +
         (n ? " · last update " + new Date().toLocaleTimeString() : "");
 }
@@ -246,21 +414,24 @@ function csvCell(v) {
 }
 
 function exportCsv() {
-    var head = ["cluster", "status", "issues", "version", "updating", "cluster_id", "nodes_ready", "nodes_total",
-        "not_ready_nodes", "cordoned_nodes", "degraded_operators", "critical_alerts", "warning_alerts",
-        "pending_csrs", "checked"];
+    var head = ["cluster", "status", "issues", "version", "channel", "updates_available", "updating", "api", "cluster_id",
+        "nodes_ready", "nodes_total", "not_ready_nodes", "cordoned_nodes", "operators_total", "degraded_operators",
+        "progressing_operators", "critical_alerts", "warning_alerts", "info_alerts", "pending_csrs",
+        "pvc_bound", "pvc_pending", "pvc_lost", "cpu_pct", "mem_pct", "checked"];
     var rows = clusters.map(function (c) {
         var r = results[c.name] || { name: c.name, error: "not checked yet", checked: null };
         var h = health(r);
         var nodes = r.nodes || [];
-        return [c.name, h.state, h.issues.join("; "), r.version, r.updating ? "yes" : "no", r.clusterID,
-            r.nodes ? nodes.filter(function (n) { return n.ready; }).length : "",
-            r.nodes ? nodes.length : "",
+        var op = r.operators, al = r.alerts, pv = r.pvcs;
+        return [c.name, h.state, h.issues.join("; "), r.version, r.channel, r.updatesAvailable, r.updating ? "yes" : "no",
+            r.server, r.clusterID,
+            r.nodes ? nodes.filter(function (n) { return n.ready; }).length : "", r.nodes ? nodes.length : "",
             nodes.filter(function (n) { return !n.ready; }).map(function (n) { return n.name; }).join(" "),
             nodes.filter(function (n) { return n.cordoned; }).map(function (n) { return n.name; }).join(" "),
-            (r.degraded || []).join(" "),
-            r.alerts ? r.alerts.critical : "", r.alerts ? r.alerts.warning : "",
-            r.pendingCsrs, r.checked ? r.checked.toISOString() : ""];
+            op ? op.total : "", op ? op.degraded.concat(op.unavailable).join(" ") : "", op ? op.progressing.join(" ") : "",
+            al ? al.critical : "", al ? al.warning : "", al ? al.info : "", r.pendingCsrs,
+            pv ? pv.Bound : "", pv ? pv.Pending : "", pv ? pv.Lost : "", r.cpuPct, r.memPct,
+            r.checked ? r.checked.toISOString() : ""];
     });
     var csv = [head].concat(rows).map(function (row) { return row.map(csvCell).join(","); }).join("\n") + "\n";
     var a = document.createElement("a");
@@ -280,6 +451,12 @@ document.addEventListener("DOMContentLoaded", function () {
     });
     $("ov-csv-btn").addEventListener("click", exportCsv);
     $("ov-pdf-btn").addEventListener("click", function () { window.print(); });
+    document.querySelectorAll("[data-view]").forEach(function (b) {
+        b.addEventListener("click", function () { setView(b.getAttribute("data-view")); });
+    });
+    var view = "rows";
+    try { view = window.localStorage.getItem(VIEW_KEY) || "rows"; } catch (e) { /* storage unavailable */ }
+    setView(view);
 
     cockpit.user().then(function (u) {
         return cockpit.file(u.home + "/.config/cockpit-openshift-overview/config.json").read();

@@ -160,6 +160,16 @@ window.addEventListener("message", function (e) {
 
 /* ---- status dots ---- */
 
+/* oc prints klog lines ("E1201 15:54:56.08 ... memcache.go:265] ...") before the
+   real error. Keep the last line that is not klog noise. */
+function cleanErr(err) {
+    var lines = (err && err.message ? err.message : String(err)).split("\n")
+        .map(function (l) { return l.trim(); }).filter(Boolean);
+    var real = lines.filter(function (l) { return !/^[EWIF]\d{4} \d\d:\d\d:\d\d/.test(l); });
+    return (real.length ? real[real.length - 1] : lines[lines.length - 1] || "error");
+}
+
+
 function setDot(name, state, title) {
     var tab = document.querySelector('.cluster-tab[data-cluster="' + cssEscape(name) + '"]');
     if (!tab) return;
@@ -190,7 +200,7 @@ function checkCluster(c) {
                 " · checked " + new Date().toLocaleTimeString());
         })
         .catch(function (err) {
-            var msg = (err && err.message ? err.message : String(err)).split("\n")[0].slice(0, 200);
+            var msg = cleanErr(err).slice(0, 200);
             setDot(c.name, "bad", "Offline · " + msg + " · checked " + new Date().toLocaleTimeString());
         })
         .then(function () { checking[c.name] = false; });
