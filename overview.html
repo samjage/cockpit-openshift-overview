@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>OpenShift Clusters - Overview</title>
+  <script src="../base1/cockpit.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="overview">
+  <h1>All clusters</h1>
+  <div class="subtitle" id="ov-sub">Loading...</div>
+
+  <div class="toolbar no-print">
+    <button id="ov-refresh-btn">Refresh</button>
+    <button id="ov-csv-btn" class="secondary">Export CSV</button>
+    <button id="ov-pdf-btn" class="secondary">Print / PDF</button>
+    <span id="refresh-clock" class="refresh-clock"></span>
+    <div class="toolbar-spacer"></div>
+    <div class="view-toggle" role="group" aria-label="Layout">
+      <button class="small secondary" data-view="rows">Rows</button>
+      <button class="small secondary" data-view="grid">Grid</button>
+    </div>
+  </div>
+
+  <div id="ov-cards" class="ov-cards"></div>
+
+  <script src="overview.js"></script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>OpenShift Clusters - Settings</title>
+  <script src="../base1/cockpit.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="settings">
+  <h1>Settings</h1>
+  <div class="subtitle">Changes apply after Save. Kubeconfig contents are never shown; only paths and server URLs.</div>
+
+  <div id="error-box"></div>
+
+  <h2>Clusters</h2>
+  <table id="clusters-table">
+    <thead>
+      <tr><th>Name</th><th>Kubeconfig</th><th>Status</th><th>Actions</th></tr>
+    </thead>
+    <tbody><tr><td colspan="4" class="section-empty">Loading...</td></tr></tbody>
+  </table>
+  <div class="toolbar settings-gap">
+    <button id="test-all-btn" class="secondary">Test all</button>
+  </div>
+
+  <h2>Add a cluster</h2>
+  <div class="add-tabs" role="tablist">
+    <button class="add-tab active" data-add="detect">Detected on this host</button>
+    <button class="add-tab" data-add="paste">Paste kubeconfig</button>
+    <button class="add-tab" data-add="login">Log in (oc login)</button>
+  </div>
+
+  <div class="add-pane" data-add="detect">
+    <p class="hint">Looks in ~/.kube, ~/kubeconfigs and */auth/kubeconfig under your home. A file with several contexts is split: the chosen context is copied to ~/kubeconfigs/&lt;name&gt;.kubeconfig.</p>
+    <button id="scan-btn" class="secondary">Scan</button>
+    <table id="detect-table" class="settings-gap">
+      <thead><tr><th>File</th><th>Context</th><th>Server</th><th>Name</th><th></th></tr></thead>
+      <tbody><tr><td colspan="5" class="section-empty">Press Scan.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="add-pane hidden" data-add="paste">
+    <p class="hint">Saved as ~/kubeconfigs/&lt;name&gt;.kubeconfig (mode 600). If it has several contexts, pick one.</p>
+    <div class="form-row"><label>Name <input id="paste-name" placeholder="e.g. prod"></label></div>
+    <div class="form-row"><textarea id="paste-text" rows="8" spellcheck="false" placeholder="Paste kubeconfig YAML"></textarea></div>
+    <div class="form-row"><label>Context <select id="paste-context" disabled><option value="">(read after Check)</option></select></label></div>
+    <button id="paste-check-btn" class="secondary">Check</button>
+    <button id="paste-add-btn" disabled>Test and add</button>
+  </div>
+
+  <div class="add-pane hidden" data-add="login">
+    <p class="hint">Runs oc login into a new ~/kubeconfigs/&lt;name&gt;.kubeconfig. The token or password is passed to oc on the command line for a few seconds and is not stored by this page.</p>
+    <div class="form-row"><label>Name <input id="login-name" placeholder="e.g. prod"></label></div>
+    <div class="form-row"><label>API URL <input id="login-server" placeholder="https://api.cluster.example.com:6443" size="45"></label></div>
+    <div class="form-row">
+      <label><input type="radio" name="login-mode" value="token" checked> Token</label>
+      <label><input type="radio" name="login-mode" value="password"> Username / password</label>
+    </div>
+    <div class="form-row" id="login-token-row"><label>Token <input id="login-token" type="password" size="45" autocomplete="off"></label></div>
+    <div class="form-row hidden" id="login-pass-row">
+      <label>Username <input id="login-user" autocomplete="off"></label>
+      <label>Password <input id="login-pass" type="password" autocomplete="off"></label>
+    </div>
+    <div class="form-row"><label><input type="checkbox" id="login-insecure"> Skip TLS verification (self-signed API certificate)</label></div>
+    <button id="login-btn">Log in, test and add</button>
+  </div>
+
+  <div id="add-msg" class="add-msg"></div>
+
+  <h2>Display</h2>
+  <div class="form-row">
+    <label>Tailscale panel (host-level)
+      <select id="host-panels">
+        <option value="first">First tab only</option>
+        <option value="all">Every tab</option>
+        <option value="none">Hidden</option>
+      </select>
+    </label>
+  </div>
+  <div class="form-row">
+    <label>Refresh every <input id="refresh-seconds" type="number" min="5" max="600" step="1" size="4"> seconds (visible tab only)</label>
+  </div>
+  <div class="form-row">
+    <label><input type="checkbox" id="overview-on"> Show the "All clusters" overview tab</label>
+    <label>refresh every <input id="overview-seconds" type="number" min="15" max="3600" step="1" size="5"> seconds (only while open)</label>
+  </div>
+  <div class="form-row panel-checks" id="panel-checks">
+    <span>Show panels:</span>
+    <label><input type="checkbox" data-panel="nodes"> Nodes</label>
+    <label><input type="checkbox" data-panel="operators"> Operators</label>
+    <label><input type="checkbox" data-panel="alerts"> Alerts</label>
+    <label><input type="checkbox" data-panel="csrs"> CSRs</label>
+    <label><input type="checkbox" data-panel="storage"> Storage</label>
+    <label><input type="checkbox" data-panel="lightspeed"> Lightspeed</label>
+    <label><input type="checkbox" data-panel="tailscale"> Tailscale</label>
+  </div>
+
+  <div class="toolbar settings-gap">
+    <button id="save-btn">Save</button>
+    <button id="revert-btn" class="secondary">Discard changes</button>
+    <span id="save-msg" class="hint"></span>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>
