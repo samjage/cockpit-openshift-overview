@@ -26,6 +26,15 @@ let OC_ENV = [];
 let refreshTimer = null;
 let homeDir = null;
 
+/* ---- multi-cluster state ----
+   CLUSTER_NAME is set only when the page was opened with ?cluster=<name>.
+   OC_BLOCKED fails closed: when true, no oc/shell call may run, so an
+   unresolved cluster can never fall back to the default kubeconfig. */
+let CLUSTER_NAME = null;
+let CLUSTER_ERROR = null;
+let OC_BLOCKED = false;
+let configClusters = [];
+
 /* ---- panel visibility state ---- */
 let userHidden = new Set();
 let autoHidden = new Set();
@@ -54,6 +63,7 @@ function loadConfig() {
             try {
                 var cfg = JSON.parse(raw);
                 if (Array.isArray(cfg.hidden)) userHidden = new Set(cfg.hidden);
+                if (Array.isArray(cfg.clusters)) configClusters = cfg.clusters;
             } catch (e) {
                 console.warn("[config] parse failed:", e);
             }
@@ -68,9 +78,18 @@ function loadConfig() {
 
 function saveConfig() {
     if (!homeDir) return;
-    var cfg = { hidden: Array.from(userHidden) };
-    cockpit.file(configPath()).replace(JSON.stringify(cfg, null, 2) + "\n")
-        .catch(function (err) { console.warn("[config] save failed:", err); });
+    /* Read-modify-write: change only "hidden", keep "clusters" and any other
+       keys, so toggling a panel can never erase the cluster list. */
+    var file = cockpit.file(configPath());
+    file.read().then(function (raw) {
+        var cfg = {};
+        if (raw) {
+            /* unparseable file: refuse to overwrite it rather than lose clusters */
+            cfg = JSON.parse(raw) || {};
+        }
+        cfg.hidden = Array.from(userHidden);
+        return file.replace(JSON.stringify(cfg, null, 2) + "\n");
+    }).catch(function (err) { console.warn("[config] save failed:", err); });
 }
 
 function applyPanelVisibility() {
@@ -217,9 +236,64 @@ function tryCandidates(paths) {
     });
 }
 
+/* ---- cluster selection (?cluster=<name>) ---- */
+
+function requestedCluster() {
+    var v = new URLSearchParams(window.location.search).get("cluster");
+    return v && v.trim() ? v.trim() : null;
+}
+
+/* Resolves to an OC_ENV array, or null (and sets OC_BLOCKED) on any problem.
+   Reads the kubeconfig only to prove it exists; contents are never logged. */
+function resolveCluster(name) {
+    var entry = null;
+    configClusters.forEach(function (c) {
+        if (c && c.name === name && !entry) entry = c;
+    });
+    if (!entry) {
+        return Promise.resolve(failCluster("Unknown cluster \"" + name + "\" (not in config.json clusters)"));
+    }
+    if (typeof entry.kubeconfig !== "string" || entry.kubeconfig.charAt(0) !== "/") {
+        return Promise.resolve(failCluster("Cluster \"" + name + "\" has no absolute kubeconfig path in config.json"));
+    }
+    return cockpit.file(entry.kubeconfig).read().then(function (content) {
+        if (content === null || content === undefined) {
+            return failCluster("Kubeconfig for cluster \"" + name + "\" not found: " + entry.kubeconfig);
+        }
+        console.log("[kubeconfig] cluster \"" + name + "\" using: " + entry.kubeconfig);
+        return ["KUBECONFIG=" + entry.kubeconfig];
+    }).catch(function (err) {
+        return failCluster("Cannot read kubeconfig for cluster \"" + name + "\": " + entry.kubeconfig +
+            " (" + (err && err.message ? err.message : err) + ")");
+    });
+}
+
+function failCluster(msg) {
+    OC_BLOCKED = true;
+    CLUSTER_ERROR = msg;
+    console.error("[cluster] " + msg);
+    var box = document.getElementById("error-box");
+    if (box) { box.textContent = msg + ". No oc commands were run."; box.style.display = "block"; }
+    var sub = document.getElementById("cluster-name");
+    if (sub) sub.textContent = (CLUSTER_NAME || "?") + " · not available";
+    var sm = document.getElementById("status-msg");
+    if (sm) sm.textContent = "";
+    return [];
+}
+
+function clusterPrefix() {
+    return CLUSTER_NAME ? CLUSTER_NAME + " · " : "";
+}
+
 /* ---- low-level helpers ---- */
 
+/* Every spawn goes through these three helpers. Each checks OC_BLOCKED first. */
+function blockedRejection() {
+    return Promise.reject(new Error(CLUSTER_ERROR || "No cluster selected"));
+}
+
 function runOc(args, jsonOutput) {
+    if (OC_BLOCKED) return blockedRejection();
     const fullArgs = ["oc"].concat(args).concat(jsonOutput ? ["-o", "json"] : []);
     return cockpit.spawn(fullArgs, { err: "message", environ: OC_ENV }).then(function (output) {
         return jsonOutput ? JSON.parse(output) : output.trim();
@@ -227,10 +301,12 @@ function runOc(args, jsonOutput) {
 }
 
 function runCmd(args) {
+    if (OC_BLOCKED) return blockedRejection();
     return cockpit.spawn(args, { err: "message", environ: OC_ENV }).then(function (o) { return o.trim(); });
 }
 
 function runRoot(args) {
+    if (OC_BLOCKED) return blockedRejection();
     return cockpit.spawn(args, { err: "message", environ: OC_ENV, superuser: "try" }).then(function (o) { return o.trim(); });
 }
 
@@ -301,7 +377,7 @@ function loadClusterAndNodes() {
         const cv = results[0], nodeList = results[1], topRaw = results[2];
 
         document.getElementById("cluster-name").textContent =
-            "Cluster ID: " + (cv.spec.clusterID || "unknown");
+            clusterPrefix() + "Cluster ID: " + (cv.spec.clusterID || "unknown");
 
         const version = cv.status.desired ? cv.status.desired.version : "unknown";
         setCard("card-version", version, "");
@@ -843,10 +919,19 @@ document.addEventListener("DOMContentLoaded", function () {
     setupPanelMenu();
     loadVersion();
 
-    findKubeconfig().then(function (env) {
+    CLUSTER_NAME = requestedCluster();
+    if (CLUSTER_NAME) {
+        document.title = CLUSTER_NAME + " - OpenShift Cluster";
+        document.getElementById("cluster-name").textContent = CLUSTER_NAME + " · Loading...";
+    }
+
+    /* Config first (it holds the cluster list), then pick the kubeconfig.
+       No ?cluster= keeps the original discovery chain unchanged. */
+    loadConfig().then(function () {
+        return CLUSTER_NAME ? resolveCluster(CLUSTER_NAME) : findKubeconfig();
+    }).then(function (env) {
         OC_ENV = env;
-        return loadConfig();
-    }).then(function () {
+        if (OC_BLOCKED) return;
         refresh();
         refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
     });
