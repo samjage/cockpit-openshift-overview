@@ -285,3 +285,25 @@ body.shell { padding: 0; height: 100vh; display: flex; flex-direction: column; o
 .add-msg.bad { color: var(--badge-bad-fg); }
 .status-dot { display: inline-block; vertical-align: middle; }
 .status-dot.unknown { background: var(--fg-subtle); }
+
+/* ---- overview page (overview.html) ---- */
+.cluster-tab.overview-tab { font-style: italic; }
+.ov-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; }
+.ov-card {
+  background: var(--card-bg); border-radius: 8px; box-shadow: var(--shadow);
+  padding: 0 0 12px; cursor: pointer; overflow: hidden;
+}
+.ov-card:hover { filter: brightness(1.05); }
+.ov-card .health-hero { margin: 0 0 10px; border-radius: 0; box-shadow: none; }
+.ov-card > .hint, .ov-card > .ov-stats, .ov-card > .ov-chips { padding: 0 14px; }
+.ov-stats { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 10px; }
+.ov-stat .label { font-size: 11px; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.ov-stat .value { font-size: 18px; font-weight: 600; margin-top: 2px; }
+.ov-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.ov-meta { margin-top: 6px; }
+@media print {
+  .no-print { display: none !important; }
+  body.overview { background: #fff; color: #000; padding: 0; }
+  .ov-cards { grid-template-columns: 1fr 1fr; }
+  .ov-card { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
+}
