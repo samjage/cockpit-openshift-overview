@@ -1,12 +1,12 @@
 {
-  "version": "0.1.3",
+  "version": "0.2.0",
   "author": "Sam Jage <sam@samjage.com> (https://github.com/samjage)",
   "requires": { "cockpit": "286" },
   "tools": {
     "index": {
       "label": "OpenShift Cluster",
       "order": 10,
-      "path": "index.html",
+      "path": "shell.html",
       "keywords": [
         {
           "matches": [

@@ -20,11 +20,50 @@ window.addEventListener("unhandledrejection", function (e) {
 const LIGHTSPEED_NAMESPACE = "openshift-lightspeed";
 const PROMETHEUS_NAMESPACE = "openshift-monitoring";
 const PROMETHEUS_LABEL = "app.kubernetes.io/name=prometheus";
-const AUTO_REFRESH_MS = 15000;
+let AUTO_REFRESH_MS = 15000;   /* config.json "refreshSeconds" overrides (5-600) */
 
 let OC_ENV = [];
 let refreshTimer = null;
 let homeDir = null;
+
+/* ---- multi-cluster state ----
+   CLUSTER_NAME is set only when the page was opened with ?cluster=<name>.
+   OC_BLOCKED fails closed: when true, no oc/shell call may run, so an
+   unresolved cluster can never fall back to the default kubeconfig. */
+let CLUSTER_NAME = null;
+let CLUSTER_ID = null;
+let CLUSTER_ERROR = null;
+let OC_BLOCKED = false;
+let OC_READY = false;   /* false until OC_ENV is resolved; nothing spawns before that */
+
+/* ---- shell (tabs) mode ----
+   Inside shell.html (&shell=1) the page starts PAUSED and only runs while the
+   shell says it is the visible tab. HOST_PANELS=false skips host-level checks
+   (Tailscale/iptables) so they run in one tab, not every tab. */
+const PAGE_PARAMS = new URLSearchParams(window.location.search);
+const IN_SHELL = PAGE_PARAMS.get("shell") === "1" && window.parent !== window;
+const HOST_PANELS = PAGE_PARAMS.get("host") !== "0";
+let PAUSED = IN_SHELL;
+
+/* ---- refresh clock (display only; never triggers a refresh) ---- */
+let lastRefreshStart = null;
+let lastUpdated = null;
+
+function tickClock() {
+    var el = document.getElementById("refresh-clock");
+    if (!el) return;
+    var parts = [];
+    if (lastUpdated) parts.push("Updated " + lastUpdated.toLocaleTimeString());
+    if (refreshTimer && lastRefreshStart) {
+        var left = Math.max(0, Math.ceil((lastRefreshStart + AUTO_REFRESH_MS - Date.now()) / 1000));
+        parts.push("next refresh in " + left + "s");
+    } else if (OC_READY && !OC_BLOCKED) {
+        parts.push("auto-refresh paused");
+    }
+    el.textContent = parts.join(" · ");
+}
+window.setInterval(tickClock, 1000);
+let configClusters = [];
 
 /* ---- panel visibility state ---- */
 let userHidden = new Set();
@@ -54,6 +93,10 @@ function loadConfig() {
             try {
                 var cfg = JSON.parse(raw);
                 if (Array.isArray(cfg.hidden)) userHidden = new Set(cfg.hidden);
+                if (Array.isArray(cfg.clusters)) configClusters = cfg.clusters;
+                if (typeof cfg.refreshSeconds === "number" && cfg.refreshSeconds >= 5 && cfg.refreshSeconds <= 600) {
+                    AUTO_REFRESH_MS = Math.round(cfg.refreshSeconds) * 1000;
+                }
             } catch (e) {
                 console.warn("[config] parse failed:", e);
             }
@@ -68,9 +111,18 @@ function loadConfig() {
 
 function saveConfig() {
     if (!homeDir) return;
-    var cfg = { hidden: Array.from(userHidden) };
-    cockpit.file(configPath()).replace(JSON.stringify(cfg, null, 2) + "\n")
-        .catch(function (err) { console.warn("[config] save failed:", err); });
+    /* Read-modify-write: change only "hidden", keep "clusters" and any other
+       keys, so toggling a panel can never erase the cluster list. */
+    var file = cockpit.file(configPath());
+    file.read().then(function (raw) {
+        var cfg = {};
+        if (raw) {
+            /* unparseable file: refuse to overwrite it rather than lose clusters */
+            cfg = JSON.parse(raw) || {};
+        }
+        cfg.hidden = Array.from(userHidden);
+        return file.replace(JSON.stringify(cfg, null, 2) + "\n");
+    }).catch(function (err) { console.warn("[config] save failed:", err); });
 }
 
 function applyPanelVisibility() {
@@ -217,9 +269,64 @@ function tryCandidates(paths) {
     });
 }
 
+/* ---- cluster selection (?cluster=<name>) ---- */
+
+function requestedCluster() {
+    var v = PAGE_PARAMS.get("cluster");
+    return v && v.trim() ? v.trim() : null;
+}
+
+/* Resolves to an OC_ENV array, or null (and sets OC_BLOCKED) on any problem.
+   Reads the kubeconfig only to prove it exists; contents are never logged. */
+function resolveCluster(name) {
+    var entry = null;
+    configClusters.forEach(function (c) {
+        if (c && c.name === name && !entry) entry = c;
+    });
+    if (!entry) {
+        return Promise.resolve(failCluster("Unknown cluster \"" + name + "\" (not in config.json clusters)"));
+    }
+    if (typeof entry.kubeconfig !== "string" || entry.kubeconfig.charAt(0) !== "/") {
+        return Promise.resolve(failCluster("Cluster \"" + name + "\" has no absolute kubeconfig path in config.json"));
+    }
+    return cockpit.file(entry.kubeconfig).read().then(function (content) {
+        if (content === null || content === undefined) {
+            return failCluster("Kubeconfig for cluster \"" + name + "\" not found: " + entry.kubeconfig);
+        }
+        console.log("[kubeconfig] cluster \"" + name + "\" using: " + entry.kubeconfig);
+        return ["KUBECONFIG=" + entry.kubeconfig];
+    }).catch(function (err) {
+        return failCluster("Cannot read kubeconfig for cluster \"" + name + "\": " + entry.kubeconfig +
+            " (" + (err && err.message ? err.message : err) + ")");
+    });
+}
+
+function failCluster(msg) {
+    OC_BLOCKED = true;
+    CLUSTER_ERROR = msg;
+    console.error("[cluster] " + msg);
+    var box = document.getElementById("error-box");
+    if (box) { box.textContent = msg + ". No oc commands were run."; box.style.display = "block"; }
+    var sub = document.getElementById("cluster-name");
+    if (sub) sub.textContent = (CLUSTER_NAME || "?") + " · not available";
+    var sm = document.getElementById("status-msg");
+    if (sm) sm.textContent = "";
+    return [];
+}
+
+function clusterPrefix() {
+    return CLUSTER_NAME ? CLUSTER_NAME + " · " : "";
+}
+
 /* ---- low-level helpers ---- */
 
+/* Every spawn goes through these three helpers. Each checks OC_BLOCKED first. */
+function blockedRejection() {
+    return Promise.reject(new Error(CLUSTER_ERROR || "Cluster not resolved yet"));
+}
+
 function runOc(args, jsonOutput) {
+    if (OC_BLOCKED || !OC_READY) return blockedRejection();
     const fullArgs = ["oc"].concat(args).concat(jsonOutput ? ["-o", "json"] : []);
     return cockpit.spawn(fullArgs, { err: "message", environ: OC_ENV }).then(function (output) {
         return jsonOutput ? JSON.parse(output) : output.trim();
@@ -227,15 +334,24 @@ function runOc(args, jsonOutput) {
 }
 
 function runCmd(args) {
+    if (OC_BLOCKED || !OC_READY) return blockedRejection();
     return cockpit.spawn(args, { err: "message", environ: OC_ENV }).then(function (o) { return o.trim(); });
 }
 
 function runRoot(args) {
+    if (OC_BLOCKED || !OC_READY) return blockedRejection();
     return cockpit.spawn(args, { err: "message", environ: OC_ENV, superuser: "try" }).then(function (o) { return o.trim(); });
 }
 
+/* Every write action confirms through here, so every dialog names the cluster.
+   Name comes from config.json (?cluster=); single-cluster mode uses the ID. */
+function clusterLabelForConfirm() {
+    if (CLUSTER_NAME) return "Cluster: " + CLUSTER_NAME + (CLUSTER_ID ? " (" + CLUSTER_ID + ")" : "");
+    return "Cluster ID: " + (CLUSTER_ID || "unknown");
+}
+
 function confirmAction(msg) {
-    return window.confirm(msg);
+    return window.confirm("[" + clusterLabelForConfirm() + "]\n\n" + msg);
 }
 
 function ageFromTimestamp(ts) {
@@ -300,8 +416,9 @@ function loadClusterAndNodes() {
     ]).then(function (results) {
         const cv = results[0], nodeList = results[1], topRaw = results[2];
 
+        CLUSTER_ID = cv.spec.clusterID || null;
         document.getElementById("cluster-name").textContent =
-            "Cluster ID: " + (cv.spec.clusterID || "unknown");
+            clusterPrefix() + "Cluster ID: " + (cv.spec.clusterID || "unknown");
 
         const version = cv.status.desired ? cv.status.desired.version : "unknown";
         setCard("card-version", version, "");
@@ -596,6 +713,7 @@ function renderCsrs(items, pending) {
     tbody.querySelectorAll("button[data-csr]").forEach(function (btn) {
         btn.addEventListener("click", function () {
             const name = btn.getAttribute("data-csr");
+            if (!confirmAction("Approve CSR " + name + "?")) return;
             btn.disabled = true;
             runOc(["adm", "certificate", "approve", name], false).then(function () {
                 loadCsrs();
@@ -806,8 +924,12 @@ function renderHealth() {
 /* ---- orchestration ---- */
 
 function refresh() {
+    /* blocked cluster: keep the error visible, never start a refresh cycle */
+    if (OC_BLOCKED) { failCluster(CLUSTER_ERROR); return; }
+    if (!OC_READY || PAUSED) return;
     document.getElementById("error-box").style.display = "none";
     document.getElementById("status-msg").textContent = "Refreshing...";
+    lastRefreshStart = Date.now();
 
     healthState = {
         nodesReady: null,
@@ -824,10 +946,12 @@ function refresh() {
         loadCsrs(),
         loadStorage(),
         loadLightspeed(),
-        loadTailscale(),
+        HOST_PANELS ? loadTailscale() : Promise.resolve(markPanelUnavailable("tailscale")),
         loadConsoleLink()
     ]).then(function () {
         renderHealth();
+        lastUpdated = new Date();
+        tickClock();
         document.getElementById("status-msg").textContent =
             "Last updated " + new Date().toLocaleTimeString();
     }).catch(function (err) {
@@ -838,27 +962,67 @@ function refresh() {
 
 document.addEventListener("DOMContentLoaded", function () {
     var btn = document.getElementById("refresh-btn");
-    if (btn) btn.addEventListener("click", refresh);
+    /* manual refresh restarts the interval so the countdown stays truthful */
+    if (btn) btn.addEventListener("click", function () {
+        if (refreshTimer) { stopRefreshing(); startRefreshing(); } else refresh();
+    });
 
     setupPanelMenu();
     loadVersion();
 
-    findKubeconfig().then(function (env) {
+    CLUSTER_NAME = requestedCluster();
+    if (CLUSTER_NAME) {
+        document.title = CLUSTER_NAME + " - OpenShift Cluster";
+        document.getElementById("cluster-name").textContent = CLUSTER_NAME + " · Loading...";
+    }
+
+    /* Config first (it holds the cluster list), then pick the kubeconfig.
+       No ?cluster= keeps the original discovery chain unchanged. */
+    loadConfig().then(function () {
+        return CLUSTER_NAME ? resolveCluster(CLUSTER_NAME) : findKubeconfig();
+    }).then(function (env) {
         OC_ENV = env;
-        return loadConfig();
-    }).then(function () {
-        refresh();
-        refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
+        if (OC_BLOCKED) return;
+        OC_READY = true;
+        if (IN_SHELL) {
+            /* ask the shell whether this tab may run; it answers resume or pause */
+            window.parent.postMessage({ type: "oco-ready" }, window.location.origin);
+            return;
+        }
+        startRefreshing();
     });
 });
 
-document.addEventListener("visibilitychange", function () {
-    if (document.hidden) {
-        if (refreshTimer) { window.clearInterval(refreshTimer); refreshTimer = null; }
-    } else if (!refreshTimer) {
-        refresh();
-        refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
+function startRefreshing() {
+    if (OC_BLOCKED || !OC_READY || PAUSED || refreshTimer) return;
+    refresh();
+    refreshTimer = window.setInterval(refresh, AUTO_REFRESH_MS);
+    tickClock();
+}
+
+function stopRefreshing() {
+    if (refreshTimer) { window.clearInterval(refreshTimer); refreshTimer = null; }
+    tickClock();
+}
+
+/* pause/resume from shell.js; only trust our own parent on our own origin */
+window.addEventListener("message", function (e) {
+    if (!IN_SHELL || e.source !== window.parent || e.origin !== window.location.origin) return;
+    if (!e.data) return;
+    if (e.data.type === "oco-pause") {
+        PAUSED = true;
+        stopRefreshing();
+    } else if (e.data.type === "oco-resume") {
+        PAUSED = false;
+        startRefreshing();
     }
+});
+
+document.addEventListener("visibilitychange", function () {
+    /* a hidden tab stays paused even when the browser tab regains focus */
+    if (OC_BLOCKED || !OC_READY || PAUSED) return;
+    if (document.hidden) stopRefreshing();
+    else startRefreshing();
 });
 
 window.addEventListener("beforeunload", function () {
