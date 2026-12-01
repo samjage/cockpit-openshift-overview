@@ -52,7 +52,7 @@ classes, OpenShift Lightspeed model info, and Tailscale subnet-router checks.
 
 ```bash
 mkdir -p ~/.local/share/cockpit/openshift-overview
-cp manifest.json index.html app.js style.css shell.html shell.js \
+cp manifest.json index.html app.js style.css shell.html shell.js settings.html settings.js \
    ~/.local/share/cockpit/openshift-overview/
 ```
 
