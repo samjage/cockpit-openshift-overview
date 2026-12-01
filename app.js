@@ -56,7 +56,7 @@ function tickClock() {
     if (lastUpdated) parts.push("Updated " + lastUpdated.toLocaleTimeString());
     if (refreshTimer && lastRefreshStart) {
         var left = Math.max(0, Math.ceil((lastRefreshStart + AUTO_REFRESH_MS - Date.now()) / 1000));
-        parts.push("next in " + left + "s");
+        parts.push("next refresh in " + left + "s");
     } else if (OC_READY && !OC_BLOCKED) {
         parts.push("auto-refresh paused");
     }
