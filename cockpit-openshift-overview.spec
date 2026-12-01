@@ -24,7 +24,7 @@ Lightspeed model info, and Tailscale subnet-router checks.
 
 %install
 mkdir -p %{buildroot}%{_datadir}/cockpit/%{name}
-cp manifest.json index.html app.js style.css shell.html shell.js settings.html settings.js \
+cp manifest.json index.html app.js style.css shell.html shell.js settings.html settings.js overview.html overview.js \
    %{buildroot}%{_datadir}/cockpit/%{name}/
 
 %files

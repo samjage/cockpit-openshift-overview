@@ -21,6 +21,12 @@ exactly as before.
   username/password); a cluster is only added after `oc whoami` passes.
   Rename, reorder, remove (never deletes the kubeconfig file), test, Tailscale
   placement, refresh interval and panel visibility.
+- "All clusters" overview tab (first tab, read-only): per-cluster health hero,
+  version/update state, node chips (Ready / NotReady / Cordoned), degraded
+  operators, critical/warning alerts, pending CSRs. Click a card to open that
+  cluster's tab. Export CSV, or Print / PDF via the browser. Refreshes every
+  `overviewSeconds` (15-3600, default 60) only while open; `overview: false`
+  hides the tab.
 - `refreshSeconds` setting (5-600, default 15).
 - With no clusters configured the shell shows a "This host" tab (original
   kubeconfig discovery) plus Settings.

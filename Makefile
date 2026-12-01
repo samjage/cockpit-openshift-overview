@@ -5,7 +5,7 @@ PREFIX ?= /usr/local
 
 install:
 	mkdir -p $(DESTDIR)$(PREFIX)/share/cockpit/$(PACKAGE_NAME)
-	cp manifest.json index.html app.js style.css shell.html shell.js settings.html settings.js $(DESTDIR)$(PREFIX)/share/cockpit/$(PACKAGE_NAME)/
+	cp manifest.json index.html app.js style.css shell.html shell.js settings.html settings.js overview.html overview.js $(DESTDIR)$(PREFIX)/share/cockpit/$(PACKAGE_NAME)/
 
 rpm:
 	rpmbuild -bb $(PACKAGE_NAME).spec \

@@ -11,11 +11,13 @@ const MSG_RESUME = "oco-resume";
 const MSG_READY = "oco-ready";
 const MSG_CONFIG_CHANGED = "oco-config-changed";
 const SETTINGS = "\u2699 Settings";   /* tab id for the settings page */
-const DEFAULT_TAB = "This host";      /* shown when no clusters are configured */
+const DEFAULT_TAB = "This host";
+const OVERVIEW = "All clusters";      /* shown when no clusters are configured */
 const LAST_TAB_KEY = "oco-last-tab";
 
 let clusters = [];          /* [{name, kubeconfig}] from config.json */
-let hostPanels = "first";   /* "first" | "all" | "none" */
+let hostPanels = "first";
+let showOverview = true;    /* config.json "overview": false turns the tab off */   /* "first" | "all" | "none" */
 let frames = {};            /* name -> iframe, created on first click */
 let activeName = null;
 let checking = {};          /* name -> true while a status check is in flight */
@@ -44,6 +46,9 @@ function validClusters(list) {
         if (!c || typeof c.name !== "string" || !c.name.trim()) return;
         var name = c.name.trim();
         if (seen[name]) { console.warn("[shell] duplicate cluster name ignored: " + name); return; }
+        if (name === SETTINGS || name === OVERVIEW || name === DEFAULT_TAB) {
+            console.warn("[shell] reserved cluster name ignored: " + name); return;
+        }
         seen[name] = true;
         out.push({ name: name, kubeconfig: c.kubeconfig });
     });
@@ -52,9 +57,12 @@ function validClusters(list) {
 
 function frameUrl(name, index) {
     if (name === SETTINGS) return "settings.html";
+    if (name === OVERVIEW) return "overview.html?shell=1";
     /* no clusters: plain page with the original kubeconfig discovery */
     if (name === DEFAULT_TAB) return "index.html?shell=1&host=1";
-    var host = hostPanels === "all" || (hostPanels === "first" && index === 0);
+    var pos = -1;
+    clusters.forEach(function (c, i) { if (c.name === name && pos === -1) pos = i; });
+    var host = hostPanels === "all" || (hostPanels === "first" && pos === 0);
     return "index.html?cluster=" + encodeURIComponent(name) +
         "&shell=1&host=" + (host ? "1" : "0");
 }
@@ -63,6 +71,7 @@ function frameUrl(name, index) {
 
 function tabList() {
     var list = clusters.length ? clusters.slice() : [{ name: DEFAULT_TAB, kubeconfig: null }];
+    if (clusters.length && showOverview) list.unshift({ name: OVERVIEW, kubeconfig: null });
     return list.concat([{ name: SETTINGS, kubeconfig: null }]);
 }
 
@@ -76,6 +85,7 @@ function buildTabs() {
         btn.setAttribute("data-cluster", c.name);
 
         if (c.name === SETTINGS) btn.classList.add("settings-tab");
+        else if (c.name === OVERVIEW) btn.classList.add("overview-tab");
         else {
             var dot = document.createElement("span");
             dot.className = "status-dot unknown";
@@ -131,6 +141,13 @@ window.addEventListener("message", function (e) {
         frames[SETTINGS].contentWindow === e.source) {
         /* settings saved: rebuild everything from the new config */
         window.location.reload();
+        return;
+    }
+    if (e.data.type === "oco-open-tab" && frames[OVERVIEW] &&
+        frames[OVERVIEW].contentWindow === e.source) {
+        /* a card on the overview was clicked: open that cluster's tab */
+        var tabs = tabList();
+        tabs.forEach(function (t, i) { if (t.name === e.data.name && clusters.some(function (c) { return c.name === t.name; })) activate(t.name, i); });
         return;
     }
     if (e.data.type !== MSG_READY) return;
@@ -189,6 +206,7 @@ document.addEventListener("DOMContentLoaded", function () {
     loadShellConfig().then(function (cfg) {
         clusters = validClusters(cfg && cfg.clusters);
         if (cfg && ["first", "all", "none"].indexOf(cfg.hostPanels) !== -1) hostPanels = cfg.hostPanels;
+        if (cfg && cfg.overview === false) showOverview = false;
 
         buildTabs();
         var tabs = tabList();

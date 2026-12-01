@@ -115,6 +115,8 @@ function load() {
             }),
             hostPanels: ["first", "all", "none"].indexOf(cfg.hostPanels) !== -1 ? cfg.hostPanels : "first",
             refreshSeconds: typeof cfg.refreshSeconds === "number" ? cfg.refreshSeconds : 15,
+            overview: cfg.overview !== false,
+            overviewSeconds: typeof cfg.overviewSeconds === "number" ? cfg.overviewSeconds : 60,
             hidden: Array.isArray(cfg.hidden) ? cfg.hidden.slice() : []
         };
         rowStatus = {};
@@ -140,6 +142,9 @@ function validateWork() {
     var r = Number(work.refreshSeconds);
     if (!(r >= 5 && r <= 600)) return "Refresh must be between 5 and 600 seconds";
     work.refreshSeconds = Math.round(r);
+    var o = Number(work.overviewSeconds);
+    if (!(o >= 15 && o <= 3600)) return "Overview refresh must be between 15 and 3600 seconds";
+    work.overviewSeconds = Math.round(o);
     return null;
 }
 
@@ -154,6 +159,8 @@ function save() {
         cfg.clusters = work.clusters;
         cfg.hostPanels = work.hostPanels;
         cfg.refreshSeconds = work.refreshSeconds;
+        cfg.overview = work.overview;
+        cfg.overviewSeconds = work.overviewSeconds;
         cfg.hidden = work.hidden;
         return sh('mkdir -p "$(dirname "$1")"', [cfgPath()]).then(function () {
             return file.replace(JSON.stringify(cfg, null, 2) + "\n");
@@ -203,6 +210,8 @@ function render() {
     }
     $("host-panels").value = work.hostPanels;
     $("refresh-seconds").value = work.refreshSeconds;
+    $("overview-on").checked = work.overview;
+    $("overview-seconds").value = work.overviewSeconds;
     document.querySelectorAll("#panel-checks input[data-panel]").forEach(function (cb) {
         cb.checked = work.hidden.indexOf(cb.getAttribute("data-panel")) === -1;
     });
@@ -437,6 +446,8 @@ function loginAdd() {
 function readDisplayInputs() {
     work.hostPanels = $("host-panels").value;
     work.refreshSeconds = Number($("refresh-seconds").value);
+    work.overview = $("overview-on").checked;
+    work.overviewSeconds = Number($("overview-seconds").value);
     work.hidden = PANELS.filter(function (p) {
         var cb = document.querySelector('#panel-checks input[data-panel="' + p + '"]');
         return cb && !cb.checked;
@@ -472,7 +483,7 @@ document.addEventListener("DOMContentLoaded", function () {
     });
     $("save-btn").addEventListener("click", function () { save().catch(function () {}); });
     $("revert-btn").addEventListener("click", function () { load(); $("save-msg").textContent = ""; });
-    ["host-panels", "refresh-seconds"].forEach(function (id) {
+    ["host-panels", "refresh-seconds", "overview-on", "overview-seconds"].forEach(function (id) {
         $(id).addEventListener("change", function () { $("save-msg").textContent = "Unsaved changes"; });
     });
     document.querySelectorAll("#panel-checks input").forEach(function (cb) {
